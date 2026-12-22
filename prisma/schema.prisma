@@ -1,0 +1,419 @@
+// FeedPilot Multi-Tenant PostgreSQL Prisma Schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PlanTier {
+  FREE
+  PRO
+  BUSINESS
+}
+
+enum AuditTriggerType {
+  MANUAL
+  WEBHOOK
+  SCHEDULED
+  BULK_SYNC
+}
+
+enum AuditRunStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum AuditDomain {
+  SEO
+  SHOPPING_FEED
+  STORE_HEALTH
+}
+
+enum IssueSeverity {
+  CRITICAL
+  WARNING
+  RECOMMENDATION
+  PASSED
+}
+
+enum IssueStatus {
+  OPEN
+  FIXED
+  IGNORED
+}
+
+enum RequirementType {
+  MANDATORY
+  CONDITIONAL
+  BEST_PRACTICE
+}
+
+enum ProductAuditStatus {
+  PENDING
+  PASSED
+  NEEDS_ATTENTION
+  CRITICAL
+}
+
+enum ActorType {
+  MERCHANT
+  BULK_FIX
+  WEBHOOK
+  SYSTEM
+}
+
+enum BulkOperationType {
+  SYNC_QUERY
+  BULK_FIX_MUTATION
+}
+
+enum BulkOperationStatus {
+  PENDING
+  RUNNING
+  PARTIAL_FAILURE
+  COMPLETED
+  FAILED
+}
+
+enum WebhookStatus {
+  RECEIVED
+  PROCESSING
+  PROCESSED
+  FAILED
+  DUPLICATE
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PENDING
+  CANCELLED
+  EXPIRED
+  DECLINED
+}
+
+model Shop {
+  id                    String    @id @default(cuid())
+  shopDomain            String    @unique
+  name                  String?
+  email                 String?
+  currencyCode          String    @default("USD")
+  presentmentCurrencies String[]  @default([])
+  primaryDomain         String?
+  planTier              PlanTier  @default(FREE)
+  storeHealthJson       Json?
+  installedAt           DateTime  @default(now())
+  uninstalledAt         DateTime?
+  redactedAt            DateTime?
+  lastSyncedAt          DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  products       Product[]
+  variants       ProductVariant[]
+  images         ProductImage[]
+  audits         Audit[]
+  auditIssues    AuditIssue[]
+  auditHistory   AuditHistory[]
+  bulkOperations BulkOperation[]
+  webhookEvents  WebhookEvent[]
+  notifications  Notification[]
+  subscriptions  Subscription[]
+  appSetting     AppSetting?
+
+  @@index([shopDomain])
+}
+
+model Session {
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+
+  @@index([shop])
+}
+
+model Product {
+  id                    String             @id @default(cuid())
+  shopId                String
+  shopifyProductId      String
+  title                 String
+  handle                String             @default("")
+  descriptionHtml       String             @default("")
+  descriptionText       String             @default("")
+  productType           String             @default("")
+  vendor                String             @default("")
+  status                String             @default("ACTIVE")
+  seoTitle              String             @default("")
+  seoDescription        String             @default("")
+  categoryGid           String?
+  categoryName          String?
+  onlineStoreUrl        String?
+  hasOnlyDefaultVariant Boolean            @default(false)
+  totalInventory        Int                @default(0)
+  seoScore              Int                @default(0)
+  feedScore             Int                @default(0)
+  overallScore          Int                @default(0)
+  auditStatus           ProductAuditStatus @default(PENDING)
+  lastAuditedAt         DateTime?
+  shopifyUpdatedAt      DateTime?
+  deletedAt             DateTime?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  shop         Shop             @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  variants     ProductVariant[]
+  images       ProductImage[]
+  auditIssues  AuditIssue[]
+  auditHistory AuditHistory[]
+
+  @@unique([shopId, shopifyProductId])
+  @@index([shopId, deletedAt, auditStatus])
+  @@index([shopId, overallScore])
+  @@index([shopId, title])
+}
+
+model ProductVariant {
+  id               String   @id @default(cuid())
+  shopId           String
+  productId        String
+  shopifyVariantId String
+  title            String   @default("Default Title")
+  sku              String   @default("")
+  barcode          String   @default("")
+  price            Decimal  @db.Decimal(12, 2)
+  compareAtPrice   Decimal? @db.Decimal(12, 2)
+  currencyCode     String   @default("USD")
+  inventoryItemId  String?
+  inventoryQuantity Int     @default(0)
+  availableForSale Boolean  @default(true)
+  position         Int      @default(1)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  shop        Shop         @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  product     Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  auditIssues AuditIssue[]
+
+  @@unique([shopId, shopifyVariantId])
+  @@index([shopId, productId])
+}
+
+model ProductImage {
+  id             String   @id @default(cuid())
+  shopId         String
+  productId      String
+  shopifyImageId String
+  url            String
+  altText        String   @default("")
+  width          Int?
+  height         Int?
+  position       Int      @default(1)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  shop    Shop    @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([shopId, shopifyImageId])
+  @@index([shopId, productId])
+}
+
+model AuditRule {
+  code            String          @id
+  domain          AuditDomain
+  severity        IssueSeverity
+  requirementType RequirementType
+  title           String
+  description     String
+  sourceUrl       String?
+  autoFixable     Boolean         @default(false)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  issues AuditIssue[]
+}
+
+model Audit {
+  id                  String           @id @default(cuid())
+  shopId              String
+  triggerType         AuditTriggerType @default(MANUAL)
+  status              AuditRunStatus   @default(QUEUED)
+  totalProducts       Int              @default(0)
+  auditedProducts     Int              @default(0)
+  overallScore        Int              @default(0)
+  seoScore            Int              @default(0)
+  feedScore           Int              @default(0)
+  storeHealthScore    Int              @default(0)
+  criticalCount       Int              @default(0)
+  warningCount        Int              @default(0)
+  recommendationCount Int              @default(0)
+  passedCount         Int              @default(0)
+  startedAt           DateTime         @default(now())
+  completedAt         DateTime?
+  errorMessage        String?
+
+  shop   Shop         @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  issues AuditIssue[]
+
+  @@index([shopId, startedAt(sort: Desc)])
+  @@index([shopId, status])
+}
+
+model AuditIssue {
+  id             String        @id @default(cuid())
+  shopId         String
+  auditId        String
+  productId      String?
+  variantId      String?
+  ruleCode       String
+  domain         AuditDomain
+  severity       IssueSeverity
+  status         IssueStatus   @default(OPEN)
+  field          String
+  currentValue   String?
+  message        String
+  recommendation String
+  detectedAt     DateTime      @default(now())
+  resolvedAt     DateTime?
+
+  shop    Shop            @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  audit   Audit           @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  product Product?        @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  rule    AuditRule       @relation(fields: [ruleCode], references: [code])
+
+  @@index([shopId, status, severity])
+  @@index([shopId, auditId])
+  @@index([shopId, productId])
+  @@index([shopId, ruleCode])
+}
+
+model AuditHistory {
+  id            String    @id @default(cuid())
+  shopId        String
+  productId     String?
+  actorType     ActorType @default(MERCHANT)
+  action        String
+  field         String
+  previousValue String?
+  newValue      String?
+  shopifyResult String?
+  createdAt     DateTime  @default(now())
+
+  shop    Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([shopId, createdAt(sort: Desc)])
+  @@index([shopId, productId])
+}
+
+model BulkOperation {
+  id              String              @id @default(cuid())
+  shopId          String
+  operationType   BulkOperationType
+  status          BulkOperationStatus @default(PENDING)
+  shopifyBulkOpId String?
+  totalItems      Int                 @default(0)
+  successCount    Int                 @default(0)
+  failureCount    Int                 @default(0)
+  payloadSummary  Json?
+  resultsJson     Json?
+  errorMessage    String?
+  createdAt       DateTime            @default(now())
+  completedAt     DateTime?
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, createdAt(sort: Desc)])
+  @@index([shopId, operationType, status])
+}
+
+model WebhookEvent {
+  id           String        @id @default(cuid())
+  shopId       String?
+  shopDomain   String
+  webhookId    String        @unique
+  topic        String
+  status       WebhookStatus @default(RECEIVED)
+  attempts     Int           @default(0)
+  payloadHash  String
+  errorMessage String?
+  receivedAt   DateTime      @default(now())
+  processedAt  DateTime?
+
+  shop Shop? @relation(fields: [shopId], references: [id], onDelete: SetNull)
+
+  @@index([shopDomain, receivedAt(sort: Desc)])
+  @@index([status, receivedAt])
+}
+
+enum NotificationSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+model Notification {
+  id        String               @id @default(cuid())
+  shopId    String
+  type      String
+  severity  NotificationSeverity @default(INFO)
+  title     String
+  message   String
+  readAt    DateTime?
+  createdAt DateTime             @default(now())
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, readAt, createdAt(sort: Desc)])
+}
+
+model Subscription {
+  id                    String             @id @default(cuid())
+  shopId                String
+  planTier              PlanTier           @default(FREE)
+  shopifySubscriptionId String?            @unique
+  status                SubscriptionStatus @default(ACTIVE)
+  testMode              Boolean            @default(true)
+  currentPeriodEnd      DateTime?
+  productLimit          Int                @default(50)
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, status])
+}
+
+model AppSetting {
+  id                   String   @id @default(cuid())
+  shopId               String   @unique
+  autoAuditOnWebhook   Boolean  @default(true)
+  emailNotifications   Boolean  @default(false)
+  criticalAlertsOnly   Boolean  @default(true)
+  defaultTargetCountry String   @default("US")
+  defaultCondition     String   @default("new")
+  syncBatchSize        Int      @default(50)
+  updatedAt            DateTime @updatedAt
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+}
