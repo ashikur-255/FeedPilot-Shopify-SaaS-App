@@ -50,7 +50,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.52.0",
-    "@shopify/api-codegen-preset": "^2.0.0",
+    "@shopify/api-codegen-preset": "^3.0.1",
     "@shopify/polaris-types": "^2.0.0",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.3.0",
